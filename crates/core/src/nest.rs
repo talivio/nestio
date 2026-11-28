@@ -17,6 +17,10 @@ pub struct NestPart {
     pub name: String,
     pub shape: Shape,
     pub qty: u32,
+    /// İzin verilen döndürme açıları (derece, biçimin kendi koordinatına göre); boşsa serbest açı.
+    /// Ör. lifli malzemede lif plaka boyuna gelsin diye `[0, 180]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotations: Option<Vec<f64>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -44,6 +48,10 @@ pub struct NestInput {
     pub improve: bool,
     #[serde(default)]
     pub seed: u64,
+    /// Belirlenimci arama: süre yerine plaka başına adım bütçesi (aynı tohum + aynı girdi = aynı sonuç).
+    /// Boşsa süreyle sınırlı arama (`secs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<u64>,
 }
 
 fn yes() -> bool {
@@ -145,6 +153,11 @@ struct Ctx<'a> {
     gap: f64,
     margin: f64,
     seed: u64,
+    /// sınıf başına izin verilen açılar (boşsa serbest)
+    rots: Vec<Option<Vec<f64>>>,
+    /// belirlenimci adım bütçesi ve ona karşılık gelen süre (kısa işler orantılı bütçe alır)
+    steps: Option<u64>,
+    base_secs: f64,
 }
 
 /// Plakadaki bir kit yerleşimi (şerit koordinatında).
@@ -166,9 +179,15 @@ impl Ctx<'_> {
         for &k in kits {
             *by.entry(self.class[k]).or_default() += 1;
         }
-        let mut items: Vec<JobItem> = by.into_iter().map(|(c, d)| JobItem { id: c as u64, demand: d, shape: self.shapes[c].clone() }).collect();
+        let mut items: Vec<JobItem> = by.into_iter().map(|(c, d)| JobItem {
+            id: c as u64,
+            demand: d,
+            shape: self.shapes[c].clone(),
+            rotations: self.rots[c].as_ref().map(|v| v.iter().map(|&a| a as f32).collect()),
+        }).collect();
         items.sort_by_key(|i| i.id);
-        StripJob { items, height: g.hs, gap: self.gap as f32, secs, seed: self.next_seed() }
+        let steps = self.steps.map(|b| ((b as f64) * secs / self.base_secs.max(1e-9)).ceil().max(1.0) as u64);
+        StripJob { items, height: g.hs, gap: self.gap as f32, secs, seed: self.next_seed(), steps }
     }
     /// Çözümü kit yerleşimine çevirir; aynı sınıftaki kopyalar sırayla atanır.
     fn assign(&self, kits: &[usize], r: &StripResult) -> Vec<KP> {
@@ -231,6 +250,7 @@ pub async fn nest<S: Solver, P: Progress>(input: &NestInput, solver: &S, prog: &
     // sınıflar: aynı parçanın konuksuz kopyaları tek sınıf
     let mut class = vec![0; kits.len()];
     let mut shapes: Vec<Vec<(f32, f32)>> = vec![];
+    let mut rots: Vec<Option<Vec<f64>>> = vec![];
     let mut seen: HashMap<usize, usize> = HashMap::new();
     for (i, k) in kits.iter().enumerate() {
         let host = k.members[0].part;
@@ -243,9 +263,11 @@ pub async fn nest<S: Solver, P: Progress>(input: &NestInput, solver: &S, prog: &
         }
         class[i] = shapes.len();
         shapes.push(item_shape(&input.parts[host].shape));
+        rots.push(allowed(&input.parts[host]));
     }
     let area: Vec<f64> = kits.iter().map(|k| k.members.iter().map(|m| input.parts[m.part].shape.area()).sum()).collect();
-    let mut ctx = Ctx { kits: &kits, shapes, class, area, gap, margin, seed: input.seed.wrapping_add(0x9e3779b97f4a7c15) };
+    let secs = input.secs.max(1.0);
+    let mut ctx = Ctx { kits: &kits, shapes, class, area, gap, margin, seed: input.seed.wrapping_add(0x9e3779b97f4a7c15), rots, steps: input.steps, base_secs: secs };
     let mut unplaced: Vec<(usize, u32, String)> = vec![];
     let mut stock: Vec<Option<u32>> = specs.iter().map(|p| p.count).collect();
     let geos: Vec<Geo> = specs.iter().map(|p| geo_of(p, gap, margin)).collect();
@@ -253,7 +275,8 @@ pub async fn nest<S: Solver, P: Progress>(input: &NestInput, solver: &S, prog: &
     let mut remaining: Vec<usize> = vec![];
     for (i, k) in kits.iter().enumerate() {
         let sh = &ctx.shapes[ctx.class[i]];
-        let ok = geos.iter().any(|g| fits_somehow(sh, g, gap));
+        let rs = &ctx.rots[ctx.class[i]];
+        let ok = geos.iter().any(|g| fits_somehow(sh, rs, g, gap));
         if ok {
             remaining.push(i);
         } else {
@@ -264,7 +287,6 @@ pub async fn nest<S: Solver, P: Progress>(input: &NestInput, solver: &S, prog: &
     }
     let total_area: f64 = remaining.iter().map(|&k| ctx.area[k]).sum();
     let p = solver.width().max(1);
-    let secs = input.secs.max(1.0);
     let mut plates: Vec<Plate> = vec![];
     let mut done_area = 0.0;
     while !remaining.is_empty() {
@@ -278,7 +300,7 @@ pub async fn nest<S: Solver, P: Progress>(input: &NestInput, solver: &S, prog: &
         let rem_area: f64 = remaining.iter().map(|&k| ctx.area[k]).sum();
         let frac = done_area / total_area.max(1.0);
         // kalanın hepsi tek plakaya sığabilir mi? en küçük uygun plakadan başla
-        let mut fin: Vec<usize> = avail.iter().copied().filter(|&i| geos[i].ls * geos[i].hs as f64 * 0.98 >= rem_area && remaining.iter().all(|&k| fits_somehow(&ctx.shapes[ctx.class[k]], &geos[i], gap))).collect();
+        let mut fin: Vec<usize> = avail.iter().copied().filter(|&i| geos[i].ls * geos[i].hs as f64 * 0.98 >= rem_area && remaining.iter().all(|&k| fits_somehow(&ctx.shapes[ctx.class[k]], &ctx.rots[ctx.class[k]], &geos[i], gap))).collect();
         fin.sort_by(|&a, &b| (geos[a].l * geos[a].s).total_cmp(&(geos[b].l * geos[b].s)));
         let mut chosen: Option<(usize, Vec<KP>)> = None;
         for &t in fin.iter().take(2) {
@@ -385,7 +407,7 @@ pub async fn nest<S: Solver, P: Progress>(input: &NestInput, solver: &S, prog: &
             if let Some(c) = stock[last.spec].as_mut() {
                 *c += 1;
             }
-            let mut cands: Vec<usize> = (0..specs.len()).filter(|&i| stock[i].is_none_or(|c| c > 0) && geos[i].ls * geos[i].hs as f64 >= a && ids.iter().all(|&k| fits_somehow(&ctx.shapes[ctx.class[k]], &geos[i], gap))).collect();
+            let mut cands: Vec<usize> = (0..specs.len()).filter(|&i| stock[i].is_none_or(|c| c > 0) && geos[i].ls * geos[i].hs as f64 >= a && ids.iter().all(|&k| fits_somehow(&ctx.shapes[ctx.class[k]], &ctx.rots[ctx.class[k]], &geos[i], gap))).collect();
             cands.sort_by(|&x, &y| (geos[x].l * geos[x].s).total_cmp(&(geos[y].l * geos[y].s)));
             let cur = last.spec;
             let cur_used = ctx.used(&last.kps);
@@ -420,10 +442,30 @@ pub async fn nest<S: Solver, P: Progress>(input: &NestInput, solver: &S, prog: &
     NestOutput { plates: out, unplaced, check, kits: kits.len(), in_holes }
 }
 
-/// Kaba sığma sınaması: en az bir açıda dış kutusu plakanın kullanılabilir alanına giriyor mu.
-fn fits_somehow(sh: &[(f32, f32)], g: &Geo, gap: f64) -> bool {
+/// Parçanın izin verilen açıları (0–360'a indirgenmiş, tekrarsız); boş liste ya da verilmemişse serbest (None).
+pub fn allowed(p: &NestPart) -> Option<Vec<f64>> {
+    let v = p.rotations.as_ref()?;
+    let mut out: Vec<f64> = vec![];
+    for &a in v {
+        if !a.is_finite() {
+            continue;
+        }
+        let a = a.rem_euclid(360.0);
+        if !out.iter().any(|&b| ((a - b).abs()).min(360.0 - (a - b).abs()) < 1e-6) {
+            out.push(a);
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+/// Kaba sığma sınaması: en az bir (izin verilen) açıda dış kutusu plakanın kullanılabilir alanına giriyor mu.
+fn fits_somehow(sh: &[(f32, f32)], rots: &Option<Vec<f64>>, g: &Geo, gap: f64) -> bool {
     let (w, h) = (g.ls - gap, g.hs as f64 - 2.0 * gap);
-    (0..180).any(|d| {
+    let angles: Vec<f64> = match rots {
+        Some(v) => v.clone(),
+        None => (0..180).map(|d| d as f64).collect(),
+    };
+    angles.into_iter().any(|d| {
         let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
         for &p in sh {
             let (x, y) = rot_pt(p, d as f32);

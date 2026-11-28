@@ -63,6 +63,15 @@ cargo run --release -p nestio-cli -- diz cizim.dxf --plaka 3000x1500:4 --bosluk 
 plakalar kullanılır. `--is` paralel iş sayısı, `--delik 0` delik doldurmayı,
 `--iyilestir 0` son plaka iyileştirmesini kapatır.
 
+Başka programlar konturu kendisi verebilir: `.json` girdi `parts` alanı
+taşıyorsa çözümleme atlanır —
+`{"parts": [{"id": "A-01", "name": "A-01", "shape": {"rings": [[[x, y], …], …]}, "qty": 2, "rotations": [0, 180]}]}`
+(ilk halka dış hat, kalanlar delik; `rotations` verilirse parça yalnız bu
+açılarda döner, ör. lifli malzeme). `--json sonuc.json` yerleşimi
+(plaka başına parça, kopya, açı, x, y) makinece okunur yazar. `--adim N`
+süre yerine plaka başına N adımlık arama yapar: aynı girdi, `--tohum` ve
+`--is` aynı sonucu verir.
+
 ## Derleme
 
 Gerekenler: Rust (1.90+, `wasm32-unknown-unknown` hedefi) ve

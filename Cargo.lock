@@ -805,6 +805,7 @@ name = "nestio-cli"
 version = "0.1.0"
 dependencies = [
  "nestio-core",
+ "serde",
  "serde_json",
 ]
 

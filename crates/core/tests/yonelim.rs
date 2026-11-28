@@ -148,6 +148,7 @@ fn nest_and_compare(what: &str, parts: Vec<NestPart>, plate: (f64, f64)) {
         fill_holes: true,
         improve: true,
         seed: 7,
+        steps: None,
     };
     let out = block_on(nest::nest(&input, &Threads, &Quiet));
     assert!(out.check.ok, "{what}: denetim: {:?}", out.check.errors);
@@ -191,7 +192,7 @@ fn ornek_cizimde_parcalar_aynalanmaz() {
     let lp = by_area(l.unsigned_area() - 2.0 * std::f64::consts::PI * 81.0);
     assert_rigid("örnek / L braket okuma", &l, &Polygon::new(lp.shape.poly().exterior().clone(), vec![]));
     let (parts, plates) = parts::to_nest(&a);
-    let input = NestInput { parts, plates, gap: 10.0, margin: 10.0, secs: 3.0, fill_holes: true, improve: true, seed: 1 };
+    let input = NestInput { parts, plates, gap: 10.0, margin: 10.0, secs: 3.0, fill_holes: true, improve: true, seed: 1, steps: None };
     let out = block_on(nest::nest(&input, &Threads, &Quiet));
     assert!(out.in_holes > 0);
     assert!(out.check.ok, "{:?}", out.check.errors);
@@ -221,7 +222,7 @@ fn iki_boyutlu_ocs_ve_negatif_olcek() {
         let p = only_part(&d);
         assert_rigid(&format!("2B {what} / okuma"), &poly(&[expect]), &p.shape.poly());
         let qty = if p.area > 1e6 { 1 } else { 3 };
-        nest_and_compare(&format!("2B {what}"), vec![NestPart { id: p.id, name: p.name, shape: p.shape, qty }], (3000.0, 1500.0));
+        nest_and_compare(&format!("2B {what}"), vec![NestPart { id: p.id, name: p.name, shape: p.shape, qty, rotations: None }], (3000.0, 1500.0));
     }
 }
 
@@ -320,9 +321,9 @@ fn uc_boyutlu_panel_ustten_gorunus_gibi_okunur() {
     nest_and_compare(
         "3B ters paneller",
         vec![
-            NestPart { id: big.id, name: "BUYUK".into(), shape: big.shape, qty: 2 },
-            NestPart { id: small.id, name: "L".into(), shape: small.shape, qty: 4 },
-            NestPart { id: tri.id, name: "UCGEN".into(), shape: tri.shape, qty: 6 },
+            NestPart { id: big.id, name: "BUYUK".into(), shape: big.shape, rotations: None, qty: 2 },
+            NestPart { id: small.id, name: "L".into(), shape: small.shape, rotations: None, qty: 4 },
+            NestPart { id: tri.id, name: "UCGEN".into(), shape: tri.shape, rotations: None, qty: 6 },
         ],
         (3000.0, 1500.0),
     );

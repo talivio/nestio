@@ -154,10 +154,14 @@ impl Field {
     }
 
     /// En alttaki (sonra en soldaki) uygun yer: (döndürme, dx, dy).
-    fn place(&self, g: &Polygon<f64>, gbuf: &MultiPolygon<f64>) -> Option<(f64, f64, f64)> {
+    /// `rots` boşsa her STEP_DEG derecede denenir, doluysa yalnız o açılar.
+    fn place(&self, g: &Polygon<f64>, gbuf: &MultiPolygon<f64>, rots: &Option<Vec<f64>>) -> Option<(f64, f64, f64)> {
         let mut best: Option<((i64, i64), f64, f64, f64)> = None;
-        for rot in (0..360).step_by(STEP_DEG) {
-            let rot = rot as f64;
+        let angles: Vec<f64> = match rots {
+            Some(v) => v.clone(),
+            None => (0..360).step_by(STEP_DEG).map(|d| d as f64).collect(),
+        };
+        for rot in angles {
             let gr = g.rotate_around_point(rot, geo::Point::new(0.0, 0.0));
             let gb = gr.bounding_rect()?;
             if gb.width() > self.w + 1e-6 || gb.height() > self.h + 1e-6 {
@@ -220,6 +224,19 @@ impl Field {
     }
 }
 
+/// Konuğun ev sahibine göre denenebilecek açıları. `Some(None)` serbest; `Some(Some(v))` yalnız v;
+/// `None` hiçbiri (kısıtlı konuk serbest dönen ev sahibine konamaz).
+fn rel_rots(host: &Option<Vec<f64>>, guest: &Option<Vec<f64>>) -> Option<Option<Vec<f64>>> {
+    let Some(gs) = guest else { return Some(None) };
+    let Some(hs) = host else { return None };
+    let same = |a: f64, b: f64| {
+        let d = (a - b).rem_euclid(360.0);
+        d.min(360.0 - d) < 1e-6
+    };
+    let v: Vec<f64> = gs.iter().map(|&g| (g - hs[0]).rem_euclid(360.0)).filter(|&r| hs.iter().all(|&h| gs.iter().any(|&g| same(h + r, g)))).collect();
+    if v.is_empty() { None } else { Some(Some(v)) }
+}
+
 pub fn build(parts: &[NestPart], gap: f64, enabled: bool, log: &dyn Fn(&str)) -> (Vec<Kit>, usize) {
     let mut inst: Vec<(usize, u32)> = vec![];
     for (i, p) in parts.iter().enumerate() {
@@ -228,6 +245,7 @@ pub fn build(parts: &[NestPart], gap: f64, enabled: bool, log: &dyn Fn(&str)) ->
         }
     }
     let polys: Vec<Polygon<f64>> = parts.iter().map(|p| p.shape.poly()).collect();
+    let allowed: Vec<Option<Vec<f64>>> = parts.iter().map(crate::nest::allowed).collect();
     let areas: Vec<f64> = polys.iter().map(|p| p.unsigned_area()).collect();
     let mut kits_of: Vec<Vec<Member>> = vec![vec![]; inst.len()];
     let mut used = vec![false; inst.len()];
@@ -265,9 +283,14 @@ pub fn build(parts: &[NestPart], gap: f64, enabled: bool, log: &dyn Fn(&str)) ->
                     if used[g] || g == h || !kits_of[g].is_empty() || failed.contains(&gp) || areas[gp] > f.alan.unsigned_area() {
                         continue;
                     }
+                    // açı kısıtı: kit ev sahibinin izin verdiği her açıyla döner, konuk da kendi izinli açısında kalmalı
+                    let Some(rots) = rel_rots(&allowed[inst[h].0], &allowed[gp]) else {
+                        failed.insert(gp);
+                        continue;
+                    };
                     // biraz şişirilmiş maske: ızgara hatası kesin sınamayla yakalanır
                     let gb = miter(&gbufs[gp], 1.5 * f.res);
-                    match f.place(&shells[gp], &gb) {
+                    match f.place(&shells[gp], &gb, &rots) {
                         Some((rot, dx, dy)) => {
                             used[g] = true;
                             in_holes += 1;

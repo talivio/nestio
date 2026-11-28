@@ -553,7 +553,7 @@ pub fn analyze(d: &Drawing, opts: &AnalyzeOptions) -> Analysis {
 
 /// Analizden dizme girdisi: plakalar ölçüye göre gruplanır, adetleri çizimdeki sayıdır.
 pub fn to_nest(a: &Analysis) -> (Vec<crate::nest::NestPart>, Vec<crate::nest::PlateSpec>) {
-    let parts = a.parts.iter().filter(|p| p.role == Role::Part && p.qty > 0).map(|p| crate::nest::NestPart { id: p.id.clone(), name: p.name.clone(), shape: p.shape.clone(), qty: p.qty }).collect();
+    let parts = a.parts.iter().filter(|p| p.role == Role::Part && p.qty > 0).map(|p| crate::nest::NestPart { id: p.id.clone(), name: p.name.clone(), shape: p.shape.clone(), qty: p.qty, rotations: None }).collect();
     let mut plates: Vec<crate::nest::PlateSpec> = vec![];
     for p in a.parts.iter().filter(|p| p.role == Role::Plate) {
         let (w, h) = ((p.w * 10.0).round() / 10.0, (p.h * 10.0).round() / 10.0);

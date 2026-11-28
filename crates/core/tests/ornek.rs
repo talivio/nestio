@@ -60,7 +60,7 @@ fn dizer_ve_denetimden_gecer() {
     let a = ornek();
     let (parts, plates) = parts::to_nest(&a);
     for (gap, margin) in [(10.0, 10.0), (0.0, 5.0), (6.0, 0.0)] {
-        let input = NestInput { parts: parts.clone(), plates: plates.clone(), gap, margin, secs: 3.0, fill_holes: true, improve: true, seed: 1 };
+        let input = NestInput { parts: parts.clone(), plates: plates.clone(), gap, margin, secs: 3.0, fill_holes: true, improve: true, seed: 1, steps: None };
         let out = block_on(nest::nest(&input, &Threads, &Quiet));
         assert!(out.check.ok, "boşluk {gap}, pay {margin}: {:?}", out.check.errors);
         assert!(out.unplaced.is_empty());
